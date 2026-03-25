@@ -1,6 +1,7 @@
+
 #!/usr/bin/env python3
 """
-Offline batch question generation and judging for math problems using vLLM.generate.
+Offline batch question generation for math problems using vLLM.generate.
 
 What this does
 - Reads metadata rows from CSV, JSONL, or Parquet.
@@ -8,7 +9,6 @@ What this does
 - Uses native chat formatting per model family while still calling LLM.generate.
 - Saves one Parquet shard per processed output batch into output_dir/data/.
 - Optionally uploads each shard to a Hugging Face dataset repo after every batch.
-- Optionally runs an integrated LLM judge prompt that scores difficulty and quality axes.
 
 Typical usage
 python generate_questions_vllm.py \
@@ -26,7 +26,7 @@ python generate_questions_vllm.py \
 
 Notes
 - This script intentionally uses LLM.generate, not LLM.chat.
-- The judge prompt is built into this file so you still only need two files total.
+- Judging now lives in judge_questions_vllm.py.
 - The default remote split is variants to avoid clobbering an existing train split.
 """
 
@@ -37,12 +37,10 @@ import csv
 import datetime as dt
 import json
 import math
-import os
 import random
-import re
 import traceback
 from pathlib import Path
-from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 import pandas as pd
 import pyarrow as pa
@@ -68,8 +66,7 @@ except Exception:
     HARMONY_AVAILABLE = False
 
 
-GEN_PROMPT_VERSION = "math_variant_gen_v3"
-JUDGE_PROMPT_VERSION = "math_variant_judge_v1"
+GEN_PROMPT_VERSION = "math_variant_gen_v4"
 
 
 GENERATOR_SYSTEM_PROMPT = """
@@ -155,93 +152,6 @@ TRANSFORMATION_LIBRARY = [
     "change the ambient space, metric, alphabet, or combinatorial ground set when natural",
     "invert the direction of the central implication or optimize the dual quantity when natural",
     "force the same core reasoning to appear through a different representation setup",
-]
-
-
-JUDGE_SYSTEM_PROMPT = """
-You are an expert mathematical problem judge.
-You are evaluating the problem statement only.
-Do not solve the problem.
-Do not provide a solution outline.
-Return exactly one JSON object and nothing else.
-
-Scoring rules
-- All scores are integers from 1 to 10.
-- For the difficulty axes, 10 means harder on that axis.
-- For the perfectness axes, 10 means better on that axis.
-- Calibrate overall_difficulty on the user's custom scale where a typical IMO level problem is around 3, not 8 or 9.
-
-Difficulty axes and direction
-- A1_prerequisite_specificity: 10 if solving requires niche facts, folklore, or narrow specialized tricks.
-- A2_domain_recognition: 10 if it is not obvious what area or viewpoint the problem belongs to.
-- A3_object_unfamiliarity: 10 if the objects, definitions, or constraints are unusual for the target solver.
-- A4_representation_setup: 10 if meaningful progress needs a non-obvious substitution, invariant, encoding, normalization, or model.
-- A5_first_foothold_visibility: 10 if there is no obvious productive first move or toy case.
-- D2_dead_end_surface: 10 if many plausible but wrong approaches naturally arise.
-- D3_key_leap_size: 10 if the winning idea is far from the most natural first attempts.
-- D5_method_novelty: 10 if the correct method feels far outside standard repertoire.
-- C1_technical_length: 10 if many nontrivial steps remain after the main idea is known.
-- C2_computation_burden: 10 if there is heavy algebra, estimation, symbolic cleanup, or exact manipulation.
-
-Perfectness axes and direction
-- P1_well_posedness_unambiguity: 10 if the statement has a single clean interpretation with no hidden assumptions.
-- P2_solver_fit_self_containedness: 10 if the statement is well matched to the intended solver and defines anything nonstandard.
-- P3_purity_of_difficulty: 10 if the challenge is mathematical rather than caused by wording clutter or accidental pathology.
-- P4_fair_concealment: 10 if the key idea is hidden fairly rather than arbitrarily obscured or leaked.
-- P5_naturalness_of_core: 10 if the intended solution feels motivated and coherent rather than gimmicky.
-- P6_payoff_finish_quality: 10 if the ending feels clean and satisfying.
-
-Output schema
-{
-  "difficulty_axes": {
-    "A1_prerequisite_specificity": int,
-    "A2_domain_recognition": int,
-    "A3_object_unfamiliarity": int,
-    "A4_representation_setup": int,
-    "A5_first_foothold_visibility": int,
-    "D2_dead_end_surface": int,
-    "D3_key_leap_size": int,
-    "D5_method_novelty": int,
-    "C1_technical_length": int,
-    "C2_computation_burden": int
-  },
-  "perfectness_axes": {
-    "P1_well_posedness_unambiguity": int,
-    "P2_solver_fit_self_containedness": int,
-    "P3_purity_of_difficulty": int,
-    "P4_fair_concealment": int,
-    "P5_naturalness_of_core": int,
-    "P6_payoff_finish_quality": int
-  },
-  "overall_difficulty": int,
-  "overall_perfectness": int,
-  "difficulty_summary": string,
-  "quality_summary": string,
-  "red_flags": [string]
-}
-""".strip()
-
-
-JUDGE_DIFFICULTY_KEYS = [
-    "A1_prerequisite_specificity",
-    "A2_domain_recognition",
-    "A3_object_unfamiliarity",
-    "A4_representation_setup",
-    "A5_first_foothold_visibility",
-    "D2_dead_end_surface",
-    "D3_key_leap_size",
-    "D5_method_novelty",
-    "C1_technical_length",
-    "C2_computation_burden",
-]
-
-JUDGE_PERFECTNESS_KEYS = [
-    "P1_well_posedness_unambiguity",
-    "P2_solver_fit_self_containedness",
-    "P3_purity_of_difficulty",
-    "P4_fair_concealment",
-    "P5_naturalness_of_core",
-    "P6_payoff_finish_quality",
 ]
 
 
@@ -412,11 +322,15 @@ def extract_first_json_object(text: str) -> str:
     if not text:
         raise ValueError("Empty text")
 
-    fence_match = re.search(r"```(?:json)?\s*(.*?)\s*```", text, flags=re.DOTALL | re.IGNORECASE)
-    if fence_match:
-        candidate = fence_match.group(1).strip()
-        if candidate:
-            return candidate
+    fence_start = text.find("```")
+    if fence_start != -1:
+        fence_end = text.find("```", fence_start + 3)
+        if fence_end != -1:
+            fenced = text[fence_start + 3 : fence_end].strip()
+            if fenced.lower().startswith("json"):
+                fenced = fenced[4:].strip()
+            if fenced:
+                return fenced
 
     start_positions = [idx for idx, ch in enumerate(text) if ch in "[{"]
     for start in start_positions:
@@ -461,6 +375,22 @@ def parse_json_from_text(text: Optional[str]) -> Tuple[Optional[Dict[str, Any]],
         return obj, None
     except Exception as exc:
         return None, f"json_parse_error: {type(exc).__name__}: {exc}"
+
+
+def coerce_json_object(value: Any) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    if value is None:
+        return None, "missing_metadata"
+    if isinstance(value, dict):
+        return value, None
+    if isinstance(value, str):
+        if not value.strip():
+            return None, "missing_metadata"
+        return parse_json_from_text(value)
+    try:
+        text = json.dumps(value, ensure_ascii=False)
+    except Exception as exc:
+        return None, f"metadata_not_serializable: {type(exc).__name__}: {exc}"
+    return parse_json_from_text(text)
 
 
 def parse_think_style_output(text: str, thinking_enabled: bool) -> Tuple[Optional[str], Optional[str]]:
@@ -669,7 +599,6 @@ class RuntimeBundle:
         enforce_eager: bool,
         download_dir: Optional[str],
         gpt_oss_reasoning_effort: str,
-        llm: Optional[LLM] = None,
     ) -> None:
         self.model_name = model_name
         self.family = family
@@ -696,7 +625,7 @@ class RuntimeBundle:
             llm_kwargs["max_num_seqs"] = max_num_seqs
         if download_dir:
             llm_kwargs["download_dir"] = download_dir
-        self.llm = llm if llm is not None else LLM(**llm_kwargs)
+        self.llm = LLM(**llm_kwargs)
         self.sampling_params = self._build_sampling_params(
             max_tokens=max_tokens,
             temperature=temperature,
@@ -743,15 +672,6 @@ def choose_value(row: Dict[str, Any], explicit_column: Optional[str], candidates
     for key in candidates:
         if key in row:
             return row.get(key)
-    return None
-
-
-def choose_column_name(row: Dict[str, Any], explicit_column: Optional[str], candidates: List[str]) -> Optional[str]:
-    if explicit_column is not None:
-        return explicit_column
-    for key in candidates:
-        if key in row:
-            return key
     return None
 
 
@@ -940,13 +860,6 @@ def build_generation_messages(prompt_text: str) -> List[Dict[str, str]]:
     ]
 
 
-def build_judge_messages(problem_text: str) -> List[Dict[str, str]]:
-    return [
-        {"role": "system", "content": JUDGE_SYSTEM_PROMPT},
-        {"role": "user", "content": problem_text.strip()},
-    ]
-
-
 def make_shard_name(split_name: str, shard_idx: int, total_shards: int) -> str:
     return f"{split_name}-{shard_idx:05d}-of-{total_shards:05d}.parquet"
 
@@ -972,34 +885,8 @@ def coerce_generated_problem(
     return text
 
 
-def flatten_judge_json(judge_obj: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    flat: Dict[str, Any] = {}
-    if not judge_obj:
-        for key in JUDGE_DIFFICULTY_KEYS + JUDGE_PERFECTNESS_KEYS:
-            flat[key] = None
-        flat["overall_difficulty"] = None
-        flat["overall_perfectness"] = None
-        flat["difficulty_summary"] = None
-        flat["quality_summary"] = None
-        flat["red_flags_json"] = None
-        return flat
-
-    difficulty_axes = judge_obj.get("difficulty_axes") or {}
-    perfectness_axes = judge_obj.get("perfectness_axes") or {}
-    for key in JUDGE_DIFFICULTY_KEYS:
-        flat[key] = difficulty_axes.get(key)
-    for key in JUDGE_PERFECTNESS_KEYS:
-        flat[key] = perfectness_axes.get(key)
-    flat["overall_difficulty"] = judge_obj.get("overall_difficulty")
-    flat["overall_perfectness"] = judge_obj.get("overall_perfectness")
-    flat["difficulty_summary"] = judge_obj.get("difficulty_summary")
-    flat["quality_summary"] = judge_obj.get("quality_summary")
-    flat["red_flags_json"] = maybe_json_dumps(judge_obj.get("red_flags"))
-    return flat
-
-
 def build_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Offline math problem generation and judging with vLLM.generate")
+    parser = argparse.ArgumentParser(description="Offline math problem generation with vLLM.generate")
     parser.add_argument("--input-path", required=True)
     parser.add_argument("--metadata-column", default=None)
     parser.add_argument("--problem-column", default=None)
@@ -1038,17 +925,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--samples-per-seed", type=int, default=3)
     parser.add_argument("--list-drop-prob", type=float, default=0.35)
     parser.add_argument("--scalar-drop-prob", type=float, default=0.10)
-
-    parser.add_argument("--skip-judge", action="store_true")
-    parser.add_argument("--judge-model", default=None)
-    parser.add_argument("--judge-tokenizer", default=None)
-    parser.add_argument("--judge-family", choices=["gpt_oss", "deepseek_v3", "qwen3", "generic_chat"], default=None)
-    parser.add_argument("--judge-thinking-mode", choices=["auto", "on", "off"], default="auto")
-    parser.add_argument("--judge-gpt-oss-reasoning-effort", choices=["low", "medium", "high"], default="medium")
-    parser.add_argument("--judge-max-tokens", type=int, default=1024)
-    parser.add_argument("--judge-temperature", type=float, default=0.0)
-    parser.add_argument("--judge-top-p", type=float, default=1.0)
-    parser.add_argument("--judge-top-k", type=int, default=-1)
     return parser
 
 
@@ -1063,10 +939,6 @@ def main() -> None:
 
     generation_family = detect_model_family(args.model, args.family)
     generation_thinking = resolve_thinking_mode(args.model, generation_family, args.thinking_mode)
-    judge_model = args.judge_model or args.model
-    judge_tokenizer = args.judge_tokenizer or args.tokenizer
-    judge_family = detect_model_family(judge_model, args.judge_family)
-    judge_thinking = resolve_thinking_mode(judge_model, judge_family, args.judge_thinking_mode)
 
     total_input_rows = estimate_num_rows(input_path)
     effective_rows = max(total_input_rows - args.start_idx, 0)
@@ -1079,7 +951,6 @@ def main() -> None:
     run_config = {
         "created_at": utc_now_iso(),
         "gen_prompt_version": GEN_PROMPT_VERSION,
-        "judge_prompt_version": JUDGE_PROMPT_VERSION,
         "input_path": str(input_path),
         "metadata_column": args.metadata_column,
         "problem_column": args.problem_column,
@@ -1104,15 +975,6 @@ def main() -> None:
         "generation_temperature": args.temperature,
         "generation_top_p": args.top_p,
         "generation_top_k": args.top_k,
-        "judge_enabled": not args.skip_judge,
-        "judge_model": judge_model,
-        "judge_tokenizer": judge_tokenizer or judge_model,
-        "judge_family": judge_family,
-        "judge_thinking": judge_thinking,
-        "judge_max_tokens": args.judge_max_tokens,
-        "judge_temperature": args.judge_temperature,
-        "judge_top_p": args.judge_top_p,
-        "judge_top_k": args.judge_top_k,
         "tensor_parallel_size": args.tensor_parallel_size,
         "gpu_memory_utilization": args.gpu_memory_utilization,
         "max_model_len": args.max_model_len,
@@ -1148,34 +1010,6 @@ def main() -> None:
         download_dir=args.download_dir,
         gpt_oss_reasoning_effort=args.gpt_oss_reasoning_effort,
     )
-
-    judge_runtime: Optional[RuntimeBundle] = None
-    if not args.skip_judge:
-        share_generation_engine = (
-            judge_model == args.model
-            and (judge_tokenizer or judge_model) == (args.tokenizer or args.model)
-        )
-        judge_runtime = RuntimeBundle(
-            model_name=judge_model,
-            tokenizer_name=judge_tokenizer,
-            family=judge_family,
-            thinking_enabled=judge_thinking,
-            max_tokens=args.judge_max_tokens,
-            temperature=args.judge_temperature,
-            top_p=args.judge_top_p,
-            top_k=args.judge_top_k,
-            tensor_parallel_size=args.tensor_parallel_size,
-            dtype=args.dtype,
-            trust_remote_code=args.trust_remote_code,
-            gpu_memory_utilization=args.gpu_memory_utilization,
-            max_model_len=args.max_model_len,
-            max_num_seqs=args.max_num_seqs,
-            swap_space=args.swap_space,
-            enforce_eager=args.enforce_eager,
-            download_dir=args.download_dir,
-            gpt_oss_reasoning_effort=args.judge_gpt_oss_reasoning_effort,
-            llm=generation_runtime.llm if share_generation_engine else None,
-        )
 
     batch_log_path = logs_dir / "batch_log.jsonl"
     output_buffer: List[Dict[str, Any]] = []
@@ -1244,24 +1078,12 @@ def main() -> None:
                 "generation_reasoning": None,
                 "generation_raw_parsed_messages_json": None,
                 "generation_error": spec.get("generation_error"),
-                "judge_raw_output_text": None,
-                "judge_reasoning": None,
-                "judge_raw_parsed_messages_json": None,
-                "judge_json": None,
-                "judge_parse_ok": False,
-                "judge_parse_error": None,
-                "judge_error": None,
                 "generation_model": args.model,
                 "generation_model_family": generation_family,
                 "generation_thinking_enabled": generation_thinking,
                 "generation_prompt_version": GEN_PROMPT_VERSION,
-                "judge_model": judge_model if not args.skip_judge else None,
-                "judge_model_family": judge_family if not args.skip_judge else None,
-                "judge_thinking_enabled": judge_thinking if not args.skip_judge else None,
-                "judge_prompt_version": JUDGE_PROMPT_VERSION if not args.skip_judge else None,
                 "created_at": utc_now_iso(),
             }
-            row.update(flatten_judge_json(None))
             rows_out.append(row)
 
             if spec.get("generation_prompt_payload") is not None:
@@ -1305,58 +1127,6 @@ def main() -> None:
                 except Exception:
                     rows_out[pos]["generation_error"] = "generation_parse_failure\n" + traceback.format_exc(limit=2)
 
-        if not args.skip_judge and judge_runtime is not None:
-            judge_prompt_payloads: List[Any] = []
-            judge_positions: List[int] = []
-            for pos, row in enumerate(rows_out):
-                problem_text = row.get("generated_problem")
-                if not problem_text:
-                    row["judge_error"] = "skipped_no_generated_problem"
-                    continue
-                try:
-                    judge_messages = build_judge_messages(problem_text)
-                    judge_payload = judge_runtime.model_io.build_prompt(judge_messages)
-                    judge_prompt_payloads.append(judge_payload)
-                    judge_positions.append(pos)
-                except Exception as exc:
-                    row["judge_error"] = f"judge_prompt_build_error: {type(exc).__name__}: {exc}"
-
-            judge_outputs = []
-            judge_batch_error = None
-            if judge_prompt_payloads:
-                try:
-                    judge_outputs = judge_runtime.generate(judge_prompt_payloads)
-                except Exception as exc:
-                    judge_batch_error = f"judge_batch_error: {type(exc).__name__}: {exc}"
-
-            if judge_batch_error is not None:
-                for pos in judge_positions:
-                    rows_out[pos]["judge_error"] = judge_batch_error
-            else:
-                for output, pos in zip(judge_outputs, judge_positions):
-                    try:
-                        candidate = output.outputs[0]
-                        parsed = judge_runtime.model_io.parse_output(
-                            output_text=candidate.text,
-                            output_token_ids=getattr(candidate, "token_ids", None),
-                        )
-                        judge_obj, judge_parse_error = parse_json_from_text(parsed.get("content") or candidate.text)
-                        rows_out[pos].update(
-                            {
-                                "judge_raw_output_text": candidate.text,
-                                "judge_reasoning": parsed.get("reasoning"),
-                                "judge_raw_parsed_messages_json": parsed.get("raw_parsed_messages_json"),
-                                "judge_json": maybe_json_dumps(judge_obj),
-                                "judge_parse_ok": judge_obj is not None,
-                                "judge_parse_error": judge_parse_error,
-                                "judge_error": judge_parse_error,
-                            }
-                        )
-                        rows_out[pos].update(flatten_judge_json(judge_obj))
-                    except Exception:
-                        rows_out[pos]["judge_error"] = "judge_parse_failure\n" + traceback.format_exc(limit=2)
-                        rows_out[pos]["judge_parse_error"] = rows_out[pos]["judge_error"]
-
         output_buffer.extend(rows_out)
         if len(output_buffer) >= args.batch_size:
             flush_output_buffer()
@@ -1373,14 +1143,9 @@ def main() -> None:
 
         source_id = choose_value(source_row, args.id_column, [args.id_column] if args.id_column else ["id", "source_id"])
         source_problem = choose_value(source_row, args.problem_column, source_problem_candidates)
-        metadata_text = choose_value(source_row, args.metadata_column, metadata_candidates)
+        metadata_value = choose_value(source_row, args.metadata_column, metadata_candidates)
 
-        metadata_obj = None
-        metadata_error = None
-        if metadata_text is None or not str(metadata_text).strip():
-            metadata_error = "missing_metadata"
-        else:
-            metadata_obj, metadata_error = parse_json_from_text(str(metadata_text))
+        metadata_obj, metadata_error = coerce_json_object(metadata_value)
 
         variant_index = 0
         for seed_group_index in range(args.num_seeds):
@@ -1390,7 +1155,7 @@ def main() -> None:
                     "source_row_index": source_row_index,
                     "source_id": source_id,
                     "source_problem": source_problem,
-                    "source_metadata_json": str(metadata_text) if metadata_text is not None else None,
+                    "source_metadata_json": maybe_json_dumps(metadata_value) if isinstance(metadata_value, dict) else (str(metadata_value) if metadata_value is not None else None),
                     "seed_group_index": seed_group_index,
                     "sample_index": sample_index,
                     "variant_index": variant_index,

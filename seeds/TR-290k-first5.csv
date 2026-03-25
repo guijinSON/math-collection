@@ -1,0 +1,129 @@
+,problem,answer,subject,reference_answer
+14832,"Reasoning for Refinement
+
+The question is already clear and self-contained, providing all necessary context and the hint to guide the solution. The task is to show that for a given nilpotent matrix \( B \) (i.e., \( B^k = 0 \) for some \( k \geq 1 \)), every matrix in \( \mathbf{M}_{n n} \) can be expressed as \( BA - A \) for some \( A \in \mathbf{M}_{n n} \). The hint suggests defining a linear transformation \( T \) and proving it is one-to-one, which would imply it is also onto (by the dimension theorem), thus solving the problem.","Solution:**
+
+1. **Define the Linear Transformation \( T \):**
+   Let \( T: \mathbf{M}_{n n} \rightarrow \mathbf{M}_{n n} \) be defined by \( T(A) = BA - A \) for each \( A \in \mathbf{M}_{n n} \). 
+
+2. **Show \( T \) is Linear:**
+   - For any \( A_1, A_2 \in \mathbf{M}_{n n} \) and scalars \( c_1, c_2 \), we have:
+     \[
+     T(c_1 A_1 + c_2 A_2) = B(c_1 A_1 + c_2 A_2) - (c_1 A_1 + c_2 A_2) = c_1 (BA_1 - A_1) + c_2 (BA_2 - A_2) = c_1 T(A_1) + c_2 T(A_2).
+     \]
+   - Thus, \( T \) is linear.
+
+3. **Show \( T \) is One-to-One:**
+   - Suppose \( T(A) = 0 \), i.e., \( BA - A = 0 \). Then \( BA = A \).
+   - Multiply both sides by \( B^{k-1} \):
+     \[
+     B^k A = B^{k-1} A.
+     \]
+     Since \( B^k = 0 \), this reduces to \( 0 = B^{k-1} A \).
+   - Repeat the process: multiply \( BA = A \) by \( B^{k-2} \) to get \( B^{k-1} A = B^{k-2} A \), which implies \( 0 = B^{k-2} A \).
+   - Continuing this way, we eventually obtain \( A = 0 \). Hence, \( \ker T = \{0\} \), and \( T \) is one-to-one.
+
+4. **Conclude \( T \) is Onto:**
+   - Since \( T \) is a linear transformation from \( \mathbf{M}_{n n} \) to \( \mathbf{M}_{n n} \) and it is one-to-one, the dimension theorem implies it is also onto.
+   - Therefore, for any \( X \in \mathbf{M}_{n n} \), there exists \( A \in \mathbf{M}_{n n} \) such that \( T(A) = X \), i.e., \( BA - A = X \).
+
+**Final Answer:**
+Every matrix \( X \in \mathbf{M}_{n n} \) can be expressed as \( X = BA - A \) for some \( A \in \mathbf{M}_{n n} \).",math,Every matrix \( X \in \mathbf{M}_{n n} \) can be expressed as \( X = BA - A \) for some \( A \in \mathbf{M}_{n n} \).
+14833,"Compute the probability that at least one car fails in a fleet of seven, given that each car has a 16% chance of failing independently.","To find the probability that at least one car fails in a fleet of seven, we can use the complement rule. First, calculate the probability that all seven cars pass, then subtract this from 1.
+
+1. **Probability a single car passes**:  
+   Since each car has a 16% chance of failing, the probability it passes is \(1 - 0.16 = 0.84\).
+
+2. **Probability all seven cars pass**:  
+   Because the cars are independent, multiply the probabilities:  
+   \(0.84^7 \approx 0.295\).
+
+3. **Probability at least one car fails**:  
+   Subtract the above result from 1:  
+   \(1 - 0.295 = 0.705\).
+
+Thus, the probability that at least one car fails in a fleet of seven is \(\boxed{0.705}\).",math,0.705
+14834,"Prove that the nilradical of a commutative ring \( R \) with unity is an ideal. (The nilradical is defined as the set of all nilpotent elements in \( R \), where an element \( r \in R \) is nilpotent if there exists a positive integer \( n \) such that \( r^n = 0 \).)","To prove that the nilradical \( N \) of a commutative ring \( R \) with unity is an ideal, we need to show that:
+1. \( N \) is closed under addition.
+2. \( N \) is closed under multiplication by any element of \( R \).
+
+**Proof:**
+1. **Closure under addition:** Let \( a, b \in N \). Then there exist positive integers \( m \) and \( n \) such that \( a^m = 0 \) and \( b^n = 0 \). Consider \( (a + b)^{m + n} \). By the binomial theorem (valid in any commutative ring), this expands as a sum of terms of the form \( \binom{m + n}{k} a^k b^{m + n - k} \). For each term, either \( k \geq m \) (so \( a^k = 0 \)) or \( m + n - k \geq n \) (so \( b^{m + n - k} = 0 \)). Thus, every term in the expansion is zero, and \( (a + b)^{m + n} = 0 \). Hence, \( a + b \in N \).
+
+2. **Closure under multiplication by any element of \( R \):** Let \( a \in N \) and \( r \in R \). Since \( a \) is nilpotent, there exists a positive integer \( m \) such that \( a^m = 0 \). Then \( (ra)^m = r^m a^m = r^m \cdot 0 = 0 \), so \( ra \in N \).
+
+Since \( N \) is non-empty (it contains 0), closed under addition, and closed under multiplication by any element of \( R \), it is an ideal of \( R \). \(\boxed{N \text{ is an ideal of } R.}\)",math,N \text{ is an ideal of } R.
+14835,Prove that the number of moves \( M(n) \) needed to solve the Tower of Hanoi problem with \( n \) disks is \( 2^n - 1 \) for all positive integers \( n \). The recurrence relation is \( M(n) = 2M(n-1) + 1 \) with the base case \( M(1) = 1 \).,"We prove the statement by mathematical induction.  
+
+**Base Case (\( n = 1 \))**:  
+For \( n = 1 \), only one move is needed to solve the problem. Thus, \( M(1) = 1 = 2^1 - 1 \). The base case holds.  
+
+**Inductive Step**:  
+Assume the formula holds for \( n = k - 1 \), i.e., \( M(k-1) = 2^{k-1} - 1 \). We now prove it for \( n = k \).  
+
+From the recurrence relation:  
+\[
+M(k) = 2M(k-1) + 1
+\]  
+Substituting the inductive hypothesis:  
+\[
+M(k) = 2(2^{k-1} - 1) + 1 = 2^k - 2 + 1 = 2^k - 1
+\]  
+Thus, the formula holds for \( n = k \).  
+
+**Conclusion**:  
+By the principle of mathematical induction, \( M(n) = 2^n - 1 \) for all positive integers \( n \).  
+
+Final Answer: \(\boxed{2^n - 1}\)",math,\(2^n - 1\)
+14836,"Evaluate the line integral \( \oint_{0}^{1+i} (z^2 - z) \, dz \) along the straight line \( y = x \) from \( z = 0 \) to \( z = 1 + i \).","To evaluate the line integral \( \oint_{0}^{1+i} (z^2 - z) \, dz \) along the straight line \( y = x \), we proceed as follows:
+
+1. **Parameterize the Path**:  
+   The straight line from \( z = 0 \) to \( z = 1 + i \) can be parameterized as:
+   \[
+   z(t) = t + it, \quad \text{where } t \in [0, 1].
+   \]
+   Then, \( dz = (1 + i) \, dt \).
+
+2. **Substitute into the Integral**:  
+   The integrand \( z^2 - z \) becomes:
+   \[
+   z(t)^2 - z(t) = (t + it)^2 - (t + it) = t^2 + 2it^2 - t^2 - t - it = (2it^2 - t - it).
+   \]
+   Thus, the integral becomes:
+   \[
+   \int_{0}^{1} (2it^2 - t - it)(1 + i) \, dt.
+   \]
+
+3. **Simplify the Integrand**:  
+   Multiply the terms:
+   \[
+   (2it^2 - t - it)(1 + i) = 2it^2(1 + i) - t(1 + i) - it(1 + i).
+   \]
+   \[
+   = 2it^2 + 2i^2t^2 - t - it - it - i^2t = 2it^2 - 2t^2 - t - it + t \quad (\text{since } i^2 = -1).
+   \]
+   \[
+   = (2it^2 - 2t^2 - it).
+   \]
+
+4. **Integrate Term by Term**:  
+   \[
+   \int_{0}^{1} (2it^2 - 2t^2 - it) \, dt = 2i \int_{0}^{1} t^2 \, dt - 2 \int_{0}^{1} t^2 \, dt - i \int_{0}^{1} t \, dt.
+   \]
+   \[
+   = 2i \left[ \frac{t^3}{3} \right]_{0}^{1} - 2 \left[ \frac{t^3}{3} \right]_{0}^{1} - i \left[ \frac{t^2}{2} \right]_{0}^{1}.
+   \]
+   \[
+   = 2i \left( \frac{1}{3} \right) - 2 \left( \frac{1}{3} \right) - i \left( \frac{1}{2} \right) = \frac{2i}{3} - \frac{2}{3} - \frac{i}{2}.
+   \]
+   \[
+   = -\frac{2}{3} + \left( \frac{2}{3} - \frac{1}{2} \right)i = -\frac{2}{3} + \frac{1}{6}i.
+   \]
+
+5. **Final Answer**:  
+   The value of the line integral is:
+   \[
+   \boxed{ -\frac{2}{3} + \frac{1}{6}i }.
+   \]
+
+For part (b), since the path is not specified, we cannot evaluate the integral. If the broken line were described, we would parameterize each segment and evaluate the integral similarly.",math,-\frac{2}{3} + \frac{1}{6}i
