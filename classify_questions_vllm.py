@@ -431,6 +431,21 @@ class ModelIO:
             kwargs.pop("thinking", None)
             kwargs.pop("enable_thinking", None)
             return self.tokenizer.apply_chat_template(messages, **kwargs)
+        except ValueError as exc:
+            if "tokenizer.chat_template is not set" not in str(exc):
+                raise
+            return self._render_plain_text_prompt(messages)
+
+    def _render_plain_text_prompt(self, messages: List[Dict[str, str]]) -> str:
+        parts: List[str] = []
+        for msg in messages:
+            role = str(msg.get("role", "user")).strip().upper()
+            content = str(msg.get("content", "")).strip()
+            if not content:
+                continue
+            parts.append(f"{role}:\n{content}")
+        parts.append("ASSISTANT:\n")
+        return "\n\n".join(parts)
 
     def _build_gpt_oss_prompt(self, messages: List[Dict[str, str]]) -> Any:
         if self.harmony_encoding is None:
@@ -609,6 +624,18 @@ def init_llm(args: argparse.Namespace) -> LLM:
         llm_kwargs["max_num_seqs"] = args.max_num_seqs
     if args.download_dir:
         llm_kwargs["download_dir"] = args.download_dir
+    if args.attention_backend:
+        llm_kwargs["attention_backend"] = args.attention_backend
+    if args.attention_config:
+        try:
+            llm_kwargs["attention_config"] = json.loads(args.attention_config)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Invalid --attention-config JSON: {exc}") from exc
+    if args.compilation_config:
+        try:
+            llm_kwargs["compilation_config"] = json.loads(args.compilation_config)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Invalid --compilation-config JSON: {exc}") from exc
     return LLM(**llm_kwargs)
 
 
@@ -643,6 +670,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-model-len", type=int, default=None)
     parser.add_argument("--max-num-seqs", type=int, default=None)
     parser.add_argument("--swap-space", type=float, default=8.0)
+    parser.add_argument("--attention-backend", default=None)
+    parser.add_argument("--attention-config", default=None)
+    parser.add_argument("--compilation-config", default=None)
     parser.add_argument("--enforce-eager", action="store_true")
     parser.add_argument("--download-dir", default=None)
     return parser
